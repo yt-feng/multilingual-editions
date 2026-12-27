@@ -101,8 +101,9 @@ class ReleaseTests(unittest.TestCase):
     def test_bounded_retries(self):
         client = pub.Client("https://example.org", "D" * 48, "1")
         for path, code, attempts in (("document", 503, 3), ("publish", 503, 1), ("claim", 409, 1)):
-            with patch.object(client.opener, "open", side_effect=urllib.error.HTTPError(
-                    "https://example.org", code, "unavailable", {}, io.BytesIO())) as request, patch("time.sleep"):
+            failure = urllib.error.HTTPError("https://example.org", code, "unavailable", {}, io.BytesIO())
+            self.addCleanup(failure.close)
+            with patch.object(client.opener, "open", side_effect=failure) as request, patch("time.sleep"):
                 with self.assertRaises(urllib.error.HTTPError):
                     client.send(path, {})
                 self.assertEqual(request.call_count, attempts)

@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "47 16 * * 0"
 permissions:
   contents: read
 concurrency:
@@ -10,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   documents:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
+    if: github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'schedule' || github.actor == github.repository_owner)
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     env:
@@ -86,7 +88,7 @@ jobs:
         run: rm -rf -- .edition
   illustrations:
     needs: documents
-    if: "!cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)"
+    if: "!cancelled() && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'schedule' || github.actor == github.repository_owner)"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
