@@ -447,6 +447,8 @@ def split_sized(text, token_count, limit=180):
 class LocalModels:
     def __init__(self, cache, deadline):
         self.cache = Path(cache)
+        if sum(x.stat().st_size for x in self.cache.rglob("*") if x.is_file()) > MAX_MODEL_BYTES:
+            raise ValidationError("model_cache_size_limit")
         self.deadline = deadline
         self.loaded = {}
         self.digit_tokens = {}

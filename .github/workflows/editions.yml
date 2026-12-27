@@ -9,10 +9,10 @@ concurrency:
   group: build-editions
   cancel-in-progress: false
 jobs:
-  check:
-    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+  documents:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 48
     env:
       HF_HUB_DISABLE_TELEMETRY: '1'
       HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
@@ -26,23 +26,83 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.11'
-      - name: Check document integrity
-        run: python -B -m unittest -v test_documents
+      - name: Check document structure and publishing contracts
+        run: python -B -m unittest -v test_documents test_release
+      - name: Verify site readiness without writing
+        if: github.event_name != 'schedule'
+        env:
+          EDITION_ORIGIN: ${{ secrets.EDITION_ORIGIN }}
+          EDITION_TOKEN: ${{ secrets.EDITION_TOKEN }}
+        run: |
+          if [ -n "$EDITION_ORIGIN$EDITION_TOKEN" ]; then
+            python -B publish.py check 2>/dev/null
+          else
+            echo "Publisher not configured. Running offline tests only."
+          fi
+      - name: Read this edition's structured source documents
+        if: github.event_name == 'schedule'
+        id: queue
+        env:
+          EDITION_ORIGIN: ${{ secrets.EDITION_ORIGIN }}
+          EDITION_TOKEN: ${{ secrets.EDITION_TOKEN }}
+        run: python -B publish.py queue 2>/dev/null
       - name: Restore public OPUS model weights
+        if: github.event_name != 'schedule' || steps.queue.outputs.pending == 'true'
         id: models
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .models
           key: ${{ runner.os }}-opus-int8-cf109095-03087980-${{ hashFiles('requirements.txt') }}
       - name: Install CPU inference dependencies
+        if: github.event_name != 'schedule' || steps.queue.outputs.pending == 'true'
         run: |
           python -m pip install --disable-pip-version-check --no-cache-dir 'torch==2.6.0' --index-url https://download.pytorch.org/whl/cpu
           python -m pip install --disable-pip-version-check --no-cache-dir -r requirements.txt
       - name: Translate synthetic text and verify two article documents
+        if: github.event_name != 'schedule'
         run: python -B smoke.py
+      - name: Generate and submit localized article documents
+        if: github.event_name == 'schedule' && steps.queue.outputs.pending == 'true'
+        timeout-minutes: 23
+        env:
+          EDITION_ORIGIN: ${{ secrets.EDITION_ORIGIN }}
+          EDITION_TOKEN: ${{ secrets.EDITION_TOKEN }}
+        run: python -B publish.py translate 2>/dev/null
       - name: Save converted public weights
-        if: steps.models.outputs.cache-hit != 'true'
+        if: steps.models.outcome == 'success' && steps.models.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .models
           key: ${{ steps.models.outputs.cache-primary-key }}
+      - name: Publish available documents and check live pages
+        if: "!cancelled() && github.event_name == 'schedule' && steps.queue.outcome == 'success'"
+        timeout-minutes: 15
+        env:
+          EDITION_ORIGIN: ${{ secrets.EDITION_ORIGIN }}
+          EDITION_TOKEN: ${{ secrets.EDITION_TOKEN }}
+        run: python -B publish.py publish 2>/dev/null
+      - name: Remove staged documents
+        if: always()
+        run: rm -rf -- .edition
+  illustrations:
+    needs: documents
+    if: "!cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - name: Install the WebP encoder
+        run: python -m pip install --no-cache-dir 'Pillow>=11,<13'
+      - name: Check responsive illustrations with synthetic pixels
+        run: python -B image_smoke.py
+      - name: Render and publish responsive covers
+        if: github.event_name == 'schedule'
+        env:
+          EDITION_ORIGIN: ${{ secrets.EDITION_ORIGIN }}
+          EDITION_TOKEN: ${{ secrets.EDITION_TOKEN }}
+        run: python -B publish.py covers 2>/dev/null
