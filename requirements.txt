@@ -1,0 +1,8 @@
+# CPU torch is installed from the official CPU wheel index by the workflow first.
+# No paid inference SDK or API is used. Keep converter and tokenizer versions fixed.
+torch==2.6.0
+ctranslate2==4.6.3
+transformers==4.57.3
+huggingface-hub==0.36.0
+sentencepiece==0.2.1
+sacremoses==0.1.1
